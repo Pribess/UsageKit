@@ -19,25 +19,24 @@ private let codexLabelAttrs: [NSAttributedString.Key: Any] = [
     .foregroundColor: NSColor.black
 ]
 
-func renderCodexIcon(
-    pctPrimary: Double,
-    pctSecondary: Double,
-    primaryLabel: String,
-    secondaryLabel: String
-) -> NSImage {
+func renderCodexIcon(windows: [CodexRateLimitWindow]) -> NSImage {
+    guard !windows.isEmpty else { return renderCodexUnauthenticatedIcon() }
     let image = NSImage(size: NSSize(width: codexIconWidth, height: codexIconHeight), flipped: true) { _ in
         let offset = codexLogoSize + codexLogoGap
         let barX = offset + codexLabelWidth + codexLabelGap
-        let topY = (codexIconHeight - codexBarHeight * 2 - codexRowGap) / 2
-        let bottomY = topY + codexBarHeight + codexRowGap
+        let rowHeight = codexBarHeight + codexRowGap
+        let topY = (codexIconHeight - codexBarHeight - CGFloat(windows.count - 1) * rowHeight) / 2
 
         drawCodexGlyph(x: 0, y: (codexIconHeight - codexLogoSize) / 2, size: codexLogoSize)
 
-        drawCodexRow(label: primaryLabel, barX: barX, barY: topY, labelX: offset) { x, y in
-            drawBar(x: x, y: y, width: codexBarWidth, height: codexBarHeight, cornerRadius: codexCornerRadius, pct: pctPrimary)
-        }
-        drawCodexRow(label: secondaryLabel, barX: barX, barY: bottomY, labelX: offset) { x, y in
-            drawBar(x: x, y: y, width: codexBarWidth, height: codexBarHeight, cornerRadius: codexCornerRadius, pct: pctSecondary)
+        for (index, window) in windows.enumerated() {
+            let barY = topY + CGFloat(index) * rowHeight
+            drawCodexRow(label: window.windowLabel, barX: barX, barY: barY, labelX: offset) { x, y in
+                drawBar(
+                    x: x, y: y, width: codexBarWidth, height: codexBarHeight,
+                    cornerRadius: codexCornerRadius, pct: Double(window.remainingPercent) / 100
+                )
+            }
         }
         return true
     }

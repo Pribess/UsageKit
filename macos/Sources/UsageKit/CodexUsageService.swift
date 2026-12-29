@@ -49,11 +49,6 @@ class CodexUsageService: ObservableObject {
     private let clientId = "app_EMoamEEZ73f0CkXaXp7hrann"
     private let redirectUri: String
 
-    var pctPrimary: Double? { usage?.rateLimit?.primaryWindow?.pct }
-    var pctSecondary: Double? { usage?.rateLimit?.secondaryWindow?.pct }
-    var primaryLabel: String { usage?.primaryWindowLabel ?? "P" }
-    var secondaryLabel: String { usage?.secondaryWindowLabel ?? "S" }
-
     private var baseInterval: TimeInterval { TimeInterval(pollingMinutes * 60) }
 
     init(
@@ -135,8 +130,10 @@ class CodexUsageService: ObservableObject {
             usage = decoded
             lastError = nil
             lastUpdated = Date()
-            historyService?.recordDataPoint(pct5h: pctPrimary ?? 0, pct7d: pctSecondary ?? 0)
-            notificationService?.checkAndNotify(pct5h: pctPrimary ?? 0, pct7d: pctSecondary ?? 0, pctExtra: 0)
+            let pct5h = decoded.fiveHour?.pct
+            let pct7d = decoded.sevenDay?.pct
+            historyService?.recordDataPoint(pct5h: pct5h, pct7d: pct7d)
+            notificationService?.checkAndNotify(pct5h: pct5h, pct7d: pct7d, pctExtra: 0)
             if currentInterval != baseInterval {
                 currentInterval = baseInterval
                 scheduleTimer()

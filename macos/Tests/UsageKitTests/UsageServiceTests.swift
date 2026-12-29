@@ -646,6 +646,41 @@ final class UsageServiceTests: XCTestCase {
         XCTAssertEqual(saved.refreshToken, "refresh-2")
     }
 
+    func testCodexWeeklyOnlyUsageIsRecordedAsWeekly() async throws {
+        let store = try makeStore()
+        defer { try? FileManager.default.removeItem(at: store.directoryURL) }
+        try store.save(StoredCredentials(accessToken: "test", refreshToken: nil, expiresAt: nil, scopes: []))
+        let usageURL = URL(string: "https://example.com/usage")!
+        MockURLProtocol.handler = { _ in
+            try Self.httpResponse(url: usageURL, statusCode: 200, body: """
+                {
+                  "rate_limit": {
+                    "primary_window": {
+                      "used_percent": 1, "limit_window_seconds": 604800,
+                      "reset_at": 1800000000, "reset_after_seconds": 3600
+                    },
+                    "secondary_window": null
+                  }
+                }
+                """)
+        }
+        let service = CodexUsageService(session: makeSession(), usageEndpoint: usageURL, credentialsStore: store)
+        let history = UsageHistoryService()
+        service.historyService = history
+        await service.fetchUsage()
+
+        XCTAssertNil(service.lastError)
+        let point = try XCTUnwrap(history.history.dataPoints.last)
+        XCTAssertNil(point.pct5h)
+        XCTAssertEqual(point.pct7d, 0.01)
+        let usage = try XCTUnwrap(service.usage)
+        XCTAssertEqual(usage.windows.map(\.windowLabel), ["7d"])
+        XCTAssertNil(usage.fiveHour)
+        XCTAssertEqual(usage.sevenDay?.windowDisplayLabel, "7-Day Window")
+        XCTAssertEqual(usage.sevenDay?.remainingPercent, 99)
+        XCTAssertEqual(usage.sevenDay?.resetsAtDate, Date(timeIntervalSince1970: 1800000000))
+    }
+
     private func makeStore() throws -> StoredCredentialsStore {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

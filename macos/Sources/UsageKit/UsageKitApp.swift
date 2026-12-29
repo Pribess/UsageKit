@@ -72,17 +72,7 @@ struct UsageKitApp: App {
     }
 
     private var codexMenuBarImage: NSImage {
-        guard codexService.isAuthenticated,
-              let pctPrimary = codexService.pctPrimary,
-              let pctSecondary = codexService.pctSecondary else {
-            return renderCodexUnauthenticatedIcon()
-        }
-
-        return renderCodexIcon(
-            pctPrimary: 1.0 - pctPrimary,
-            pctSecondary: 1.0 - pctSecondary,
-            primaryLabel: "5h",
-            secondaryLabel: "7d"
-        )
+        guard codexService.isAuthenticated else { return renderCodexUnauthenticatedIcon() }
+        return renderCodexIcon(windows: codexService.usage?.windows ?? [])
     }
 }

@@ -64,29 +64,33 @@ struct CodexPopoverView: View {
 
     @ViewBuilder
     private var usageView: some View {
-        CodexUsageRow(
-            label: "5-Hour Window",
-            pct: service.usage?.rateLimit?.primaryWindow?.usedPercent,
-            resetDate: service.usage?.primaryResetsAt
-        )
-
-        CodexUsageRow(
-            label: "7-Day Window",
-            pct: service.usage?.rateLimit?.secondaryWindow?.usedPercent,
-            resetDate: service.usage?.secondaryResetsAt
-        )
+        if let usage = service.usage {
+            let windows = usage.windows
+            if windows.isEmpty {
+                Text("No usage limits available.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(windows.indices, id: \.self) { index in
+                CodexUsageRow(window: windows[index])
+            }
+        } else if service.lastError == nil {
+            ProgressView().controlSize(.small)
+        }
 
         if let credits = service.usage?.credits {
             Divider()
             CodexCreditsView(credits: credits)
         }
 
-        Divider()
-        UsageChartView(
-            historyService: historyService,
-            primaryLabel: service.usage?.primaryWindowLabel ?? service.primaryLabel,
-            secondaryLabel: service.usage?.secondaryWindowLabel ?? service.secondaryLabel
-        )
+        if let usage = service.usage, usage.fiveHour != nil || usage.sevenDay != nil {
+            Divider()
+            UsageChartView(
+                historyService: historyService,
+                show5h: usage.fiveHour != nil,
+                show7d: usage.sevenDay != nil
+            )
+        }
 
         if let error = service.lastError {
             Divider()
@@ -139,43 +143,26 @@ struct CodexPopoverView: View {
 }
 
 private struct CodexUsageRow: View {
-    let label: String
-    let pct: Int?
-    let resetDate: Date?
-
-    private var remaining: Double? {
-        guard let pct else { return nil }
-        return 1.0 - Double(pct) / 100.0
-    }
+    let window: CodexRateLimitWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(label)
+                Text(window.windowDisplayLabel)
                     .font(.subheadline)
                 Spacer()
-                Text(percentageText)
+                Text("\(window.remainingPercent)%")
                     .font(.subheadline)
                     .monospacedDigit()
             }
-            if let remaining {
-                ProgressView(value: remaining, total: 1.0)
-                    .tint(.green)
-            } else {
-                ProgressView()
-                    .controlSize(.small)
-            }
-            if let resetDate {
+            ProgressView(value: Double(window.remainingPercent), total: 100)
+                .tint(.green)
+            if let resetDate = window.resetsAtDate {
                 Text("Resets \(resetDate, style: .relative)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
         }
-    }
-
-    private var percentageText: String {
-        guard let remaining else { return "—" }
-        return "\(Int(round(remaining * 100)))%"
     }
 }
 

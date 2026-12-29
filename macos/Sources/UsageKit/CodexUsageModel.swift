@@ -21,37 +21,16 @@ struct CodexUsageResponse: Codable {
         case codeReviewRateLimit = "code_review_rate_limit"
     }
 
-    var pctPrimary: Double {
-        rateLimit?.primaryWindow?.pct ?? 0
+    // A weekly limit can occupy either slot, including primary on its own.
+    var windows: [CodexRateLimitWindow] {
+        [rateLimit?.primaryWindow, rateLimit?.secondaryWindow]
+            .compactMap { $0 }
+            .filter { $0.limitWindowSeconds > 0 }
+            .sorted { $0.limitWindowSeconds < $1.limitWindowSeconds }
     }
 
-    var pctSecondary: Double {
-        rateLimit?.secondaryWindow?.pct ?? 0
-    }
-
-    var primaryResetsAt: Date? {
-        rateLimit?.primaryWindow?.resetsAtDate
-    }
-
-    var secondaryResetsAt: Date? {
-        rateLimit?.secondaryWindow?.resetsAtDate
-    }
-
-    var primaryWindowLabel: String {
-        rateLimit?.primaryWindow?.windowLabel ?? "P"
-    }
-
-    var secondaryWindowLabel: String {
-        rateLimit?.secondaryWindow?.windowLabel ?? "S"
-    }
-
-    var primaryWindowDisplayLabel: String {
-        rateLimit?.primaryWindow?.windowDisplayLabel ?? "Primary Window"
-    }
-
-    var secondaryWindowDisplayLabel: String {
-        rateLimit?.secondaryWindow?.windowDisplayLabel ?? "Secondary Window"
-    }
+    var fiveHour: CodexRateLimitWindow? { windows.first { $0.limitWindowSeconds == 5 * 3600 } }
+    var sevenDay: CodexRateLimitWindow? { windows.first { $0.limitWindowSeconds == 7 * 86400 } }
 }
 
 struct CodexAdditionalRateLimit: Codable {
@@ -83,8 +62,8 @@ struct CodexRateLimitDetails: Codable {
 struct CodexRateLimitWindow: Codable {
     let usedPercent: Int
     let limitWindowSeconds: Int
-    let resetAfterSeconds: Int
-    let resetAt: Int
+    let resetAfterSeconds: Int?
+    let resetAt: Int?
 
     enum CodingKeys: String, CodingKey {
         case usedPercent = "used_percent"
@@ -97,8 +76,12 @@ struct CodexRateLimitWindow: Codable {
         Double(usedPercent) / 100.0
     }
 
+    var remainingPercent: Int {
+        100 - min(100, max(0, usedPercent))
+    }
+
     var resetsAtDate: Date? {
-        guard resetAt > 0 else { return nil }
+        guard let resetAt, resetAt > 0 else { return nil }
         return Date(timeIntervalSince1970: TimeInterval(resetAt))
     }
 

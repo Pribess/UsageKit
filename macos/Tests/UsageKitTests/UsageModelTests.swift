@@ -2,6 +2,36 @@ import XCTest
 @testable import UsageKit
 
 final class UsageModelTests: XCTestCase {
+    func testCodexUsesDurationRegardlessOfSlotOrder() throws {
+        let short = #"{"limit_window_seconds":18000,"used_percent":0}"#
+        let weekly = #"{"limit_window_seconds":604800,"used_percent":85}"#
+        for (primary, secondary) in [(short, weekly), (weekly, short)] {
+            let json = """
+                {"rate_limit":{"primary_window":\(primary),"secondary_window":\(secondary)}}
+                """
+            let usage = try JSONDecoder().decode(CodexUsageResponse.self, from: Data(json.utf8))
+            XCTAssertEqual(usage.windows.map(\.windowLabel), ["5h", "7d"])
+            XCTAssertEqual(usage.fiveHour?.pct, 0)
+            XCTAssertEqual(usage.fiveHour?.remainingPercent, 100)
+            XCTAssertEqual(usage.sevenDay?.pct, 0.85)
+        }
+    }
+
+    func testCodexSecondaryOnlyAndEmptyLimits() throws {
+        let json = """
+            {"rate_limit":{"primary_window":null,"secondary_window":{"limit_window_seconds":604800,"used_percent":0}}}
+            """
+        let usage = try JSONDecoder().decode(CodexUsageResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(usage.windows.map(\.windowLabel), ["7d"])
+        XCTAssertEqual(usage.sevenDay?.pct, 0)
+        XCTAssertNil(usage.fiveHour)
+
+        let empty = try JSONDecoder().decode(CodexUsageResponse.self, from: Data("{}".utf8))
+        XCTAssertTrue(empty.windows.isEmpty)
+        XCTAssertNil(empty.fiveHour)
+        XCTAssertNil(empty.sevenDay)
+    }
+
     func testResetDateParsesTimestampWithoutTimezoneAsUTC() throws {
         let bucket = UsageBucket(
             utilization: 25.0,

@@ -3,20 +3,10 @@ import Charts
 
 struct UsageChartView: View {
     @ObservedObject var historyService: UsageHistoryService
-    let primaryLabel: String
-    let secondaryLabel: String
+    var show5h = true
+    var show7d = true
     @State private var selectedRange: TimeRange = .day1
     @State private var hoverDate: Date?
-
-    init(
-        historyService: UsageHistoryService,
-        primaryLabel: String = "5h",
-        secondaryLabel: String = "7d"
-    ) {
-        self.historyService = historyService
-        self.primaryLabel = primaryLabel
-        self.secondaryLabel = secondaryLabel
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -28,7 +18,9 @@ struct UsageChartView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            let points = historyService.downsampledPoints(for: selectedRange)
+            let points = historyService.downsampledPoints(for: selectedRange).filter {
+                (show5h && $0.pct5h != nil) || (show7d && $0.pct7d != nil)
+            }
 
             if points.isEmpty {
                 Text("No history data yet.")
@@ -49,6 +41,9 @@ struct UsageChartView: View {
 
         let gaps = noDataGaps(in: points, range: selectedRange)
 
+        let labels = (show5h ? ["5h"] : []) + (show7d ? ["7d"] : [])
+        let colors: [Color] = (show5h ? [.blue] : []) + (show7d ? [.orange] : [])
+
         Chart {
             ForEach(gaps, id: \.start) { gap in
                 RectangleMark(
@@ -61,21 +56,19 @@ struct UsageChartView: View {
             }
 
             ForEach(points) { point in
-                LineMark(
-                    x: .value("Time", point.timestamp),
-                    y: .value("Usage", point.pct5h * 100)
-                )
-                .foregroundStyle(by: .value("Window", primaryLabel))
-                .interpolationMethod(.catmullRom)
+                if show5h, let pct = point.pct5h {
+                    LineMark(x: .value("Time", point.timestamp), y: .value("Usage", pct * 100))
+                        .foregroundStyle(by: .value("Window", "5h"))
+                        .interpolationMethod(.catmullRom)
+                }
             }
 
             ForEach(points) { point in
-                LineMark(
-                    x: .value("Time", point.timestamp),
-                    y: .value("Usage", point.pct7d * 100)
-                )
-                .foregroundStyle(by: .value("Window", secondaryLabel))
-                .interpolationMethod(.catmullRom)
+                if show7d, let pct = point.pct7d {
+                    LineMark(x: .value("Time", point.timestamp), y: .value("Usage", pct * 100))
+                        .foregroundStyle(by: .value("Window", "7d"))
+                        .interpolationMethod(.catmullRom)
+                }
             }
 
             if let iv = interpolated {
@@ -83,19 +76,17 @@ struct UsageChartView: View {
                     .foregroundStyle(.secondary.opacity(0.4))
                     .lineStyle(StrokeStyle(lineWidth: 1))
 
-                PointMark(
-                    x: .value("Time", iv.date),
-                    y: .value("Usage", iv.pct5h * 100)
-                )
-                .foregroundStyle(.blue)
-                .symbolSize(24)
+                if show5h, let pct = iv.pct5h {
+                    PointMark(x: .value("Time", iv.date), y: .value("Usage", pct * 100))
+                        .foregroundStyle(.blue)
+                        .symbolSize(24)
+                }
 
-                PointMark(
-                    x: .value("Time", iv.date),
-                    y: .value("Usage", iv.pct7d * 100)
-                )
-                .foregroundStyle(.orange)
-                .symbolSize(24)
+                if show7d, let pct = iv.pct7d {
+                    PointMark(x: .value("Time", iv.date), y: .value("Usage", pct * 100))
+                        .foregroundStyle(.orange)
+                        .symbolSize(24)
+                }
             }
         }
         .chartXScale(domain: Date.now.addingTimeInterval(-selectedRange.interval)...Date.now)
@@ -118,10 +109,7 @@ struct UsageChartView: View {
                 AxisGridLine()
             }
         }
-        .chartForegroundStyleScale([
-            primaryLabel: Color.blue,
-            secondaryLabel: Color.orange
-        ])
+        .chartForegroundStyleScale(domain: labels, range: colors)
         .chartLegend(.visible)
         .chartPlotStyle { plot in
             plot.clipped()
@@ -155,19 +143,22 @@ struct UsageChartView: View {
     }
 
     @ViewBuilder
-    private func tooltipView(date: Date, pct5h: Double, pct7d: Double) -> some View {
+    private func tooltipView(date: Date, pct5h: Double?, pct7d: Double?) -> some View {
         VStack(spacing: 2) {
             Text(date, format: tooltipDateFormat)
                 .font(.system(size: 9))
                 .foregroundStyle(.secondary)
             HStack(spacing: 6) {
-                Label("\(Int(round(pct5h * 100)))%", systemImage: "circle.fill")
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.blue)
-                Label("\(Int(round(pct7d * 100)))%", systemImage: "circle.fill")
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.orange)
+                if show5h, let pct5h {
+                    Label("\(Int(round(pct5h * 100)))%", systemImage: "circle.fill")
+                        .foregroundStyle(.blue)
+                }
+                if show7d, let pct7d {
+                    Label("\(Int(round(pct7d * 100)))%", systemImage: "circle.fill")
+                        .foregroundStyle(.orange)
+                }
             }
+            .font(.system(size: 9, weight: .medium))
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
@@ -227,8 +218,8 @@ struct UsageChartView: View {
 
 struct UsageChartInterpolatedValues {
     let date: Date
-    let pct5h: Double
-    let pct7d: Double
+    let pct5h: Double?
+    let pct7d: Double?
 }
 
 enum UsageChartInterpolation {
@@ -248,10 +239,6 @@ enum UsageChartInterpolation {
 
         let sorted = points.sorted { $0.timestamp < $1.timestamp }
 
-        if date < sorted.first!.timestamp || date > sorted.last!.timestamp {
-            return UsageChartInterpolatedValues(date: date, pct5h: 0, pct7d: 0)
-        }
-
         for i in 0..<(sorted.count - 1) {
             if date >= sorted[i].timestamp && date <= sorted[i + 1].timestamp {
                 let span = sorted[i + 1].timestamp.timeIntervalSince(sorted[i].timestamp)
@@ -260,19 +247,21 @@ enum UsageChartInterpolation {
                 let i0 = max(0, i - 1)
                 let i3 = min(sorted.count - 1, i + 2)
 
-                let pct5h = catmullRom(
-                    sorted[i0].pct5h, sorted[i].pct5h,
-                    sorted[i + 1].pct5h, sorted[i3].pct5h, t: t
-                )
-                let pct7d = catmullRom(
-                    sorted[i0].pct7d, sorted[i].pct7d,
-                    sorted[i + 1].pct7d, sorted[i3].pct7d, t: t
-                )
+                func interpolate(_ key: KeyPath<UsageDataPoint, Double?>) -> Double? {
+                    let start = sorted[i][keyPath: key]
+                    let end = sorted[i + 1][keyPath: key]
+                    if t == 0 { return start }
+                    if t == 1 { return end }
+                    guard let start, let end else { return nil }
+                    let before = sorted[i0][keyPath: key] ?? start
+                    let after = sorted[i3][keyPath: key] ?? end
+                    return clampToUnitInterval(catmullRom(before, start, end, after, t: t))
+                }
 
                 return UsageChartInterpolatedValues(
                     date: date,
-                    pct5h: clampToUnitInterval(pct5h),
-                    pct7d: clampToUnitInterval(pct7d)
+                    pct5h: interpolate(\.pct5h),
+                    pct7d: interpolate(\.pct7d)
                 )
             }
         }

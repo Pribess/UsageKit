@@ -101,9 +101,10 @@ class NotificationService: ObservableObject {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    func checkAndNotify(pct5h: Double, pct7d: Double, pctExtra: Double) {
-        let current5h = pct5h * 100
-        let current7d = pct7d * 100
+    func checkAndNotify(pct5h: Double?, pct7d: Double?, pctExtra: Double) {
+        // Missing windows do not reset the threshold crossing state.
+        let current5h = pct5h.map { $0 * 100 } ?? previousPct5h ?? 0
+        let current7d = pct7d.map { $0 * 100 } ?? previousPct7d ?? 0
         let currentExtra = pctExtra * 100
 
         let prev5h = previousPct5h ?? 0
