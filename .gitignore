@@ -5,3 +5,8 @@
 *.app/
 .DS_Store
 xcuserdata/
+.env
+.env.*
+*.p12
+*.p8
+*.certSigningRequest

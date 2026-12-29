@@ -17,11 +17,35 @@ jobs:
       id-token: write
     env:
       REPOSITORY_NAME: ${{ github.event.repository.name }}
+      NOTARY_TIMEOUT: 2h
     steps:
       - uses: actions/checkout@v4
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
+
+      - name: Import Developer ID certificate
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERT_BASE64 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+        run: |
+          [[ -n "${BUILD_CERTIFICATE_BASE64:-}" ]] || { echo "Missing APPLE_DEVELOPER_ID_CERT_BASE64"; exit 1; }
+          [[ -n "${P12_PASSWORD:-}" ]] || { echo "Missing APPLE_DEVELOPER_ID_CERT_PASSWORD"; exit 1; }
+          KEYCHAIN_PATH="$RUNNER_TEMP/usagekit-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 32)"
+          certificate_path="$RUNNER_TEMP/usagekit-developer-id.p12"
+          trap 'rm -f "$certificate_path"' EXIT
+          printf '%s' "$BUILD_CERTIFICATE_BASE64" | base64 --decode > "$certificate_path"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$certificate_path" -k "$KEYCHAIN_PATH" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          identity="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk '/"Developer ID Application:/ {print $2}')"
+          [[ "$identity" =~ ^[0-9A-Fa-f]{40}$ ]] || { echo "Expected one Developer ID Application identity"; exit 1; }
+          echo "CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "CODESIGN_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
 
       - name: Build
         run: |
@@ -31,12 +55,40 @@ jobs:
           export SU_FEED_URL="https://${owner}.github.io/${REPOSITORY_NAME}/appcast.xml"
           bash macos/scripts/build.sh
 
-      - name: Package
+      - name: Notarize app bundle
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          [[ -n "${APPLE_ID:-}" ]] || { echo "Missing APPLE_ID"; exit 1; }
+          [[ -n "${APPLE_TEAM_ID:-}" ]] || { echo "Missing APPLE_TEAM_ID"; exit 1; }
+          [[ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ]] || { echo "Missing APPLE_APP_SPECIFIC_PASSWORD"; exit 1; }
+          bash macos/scripts/notarize.sh macos/UsageKit.app
+
+      - name: Package and sign disk image
+        run: bash macos/scripts/build.sh --skip-build --zip --dmg
+
+      - name: Remove signing keychain
+        if: always()
+        run: |
+          keychain="$RUNNER_TEMP/usagekit-signing.keychain-db"
+          if [[ -f "$keychain" ]]; then security delete-keychain "$keychain"; fi
+
+      - name: Notarize disk image
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: bash macos/scripts/notarize.sh macos/UsageKit.dmg
+
+      - name: Verify notarized artifacts
         env:
           EXPECT_FEED_URL: '1'
+          EXPECT_NOTARIZED: '1'
         run: |
-          bash macos/scripts/build.sh --skip-build --zip --dmg
-          make verify-release
+          bash macos/scripts/verify-release.sh macos/UsageKit.zip
+          bash macos/scripts/verify-release.sh macos/UsageKit.dmg
 
       - name: Generate release notes
         env:
@@ -102,6 +154,8 @@ jobs:
           printf 'cask "usagekit" do\n  version "%s"\n  sha256 "%s"\n\n  url "https://github.com/Pribess/UsageKit/releases/download/v#{version}/UsageKit.dmg"\n  name "UsageKit"\n  desc "Menu bar app that tracks Claude and Codex usage"\n  homepage "https://github.com/Pribess/UsageKit"\n\n  depends_on macos: ">= :sonoma"\n\n  app "UsageKit.app"\n\n  zap trash: [\n    "~/.config/usagekit",\n  ]\nend\n' "$version" "$sha" > /tmp/homebrew-tap/Casks/usagekit.rb
 
           cd /tmp/homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Casks/usagekit.rb
           git commit -m "Update UsageKit to $version"
           git push

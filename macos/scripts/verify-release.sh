@@ -37,13 +37,18 @@ verify_app_bundle() {
     [[ -d "$sparkle_framework" ]] || { echo "Error: missing Sparkle.framework"; exit 1; }
 
     echo "==> Verifying app signature..."
-    codesign -v "$app_bundle"
+    codesign --verify --deep --strict "$app_bundle"
 
     echo "==> Verifying updater metadata..."
     plutil -extract SUPublicEDKey raw "$app_plist" >/dev/null
 
     if [[ "${EXPECT_FEED_URL:-0}" == "1" ]]; then
         plutil -extract SUFeedURL raw "$app_plist" >/dev/null
+    fi
+
+    if [[ "${EXPECT_NOTARIZED:-0}" == "1" ]]; then
+        echo "==> Validating stapled app ticket..."
+        xcrun stapler validate -v "$app_bundle"
     fi
 }
 
@@ -82,6 +87,11 @@ case "$ARTIFACT_PATH" in
         DMG_DS_STORE="$MOUNT_DIR/.DS_Store"
 
         echo "==> Mounting $(basename "$ARTIFACT_PATH")..."
+        if [[ "${EXPECT_NOTARIZED:-0}" == "1" ]]; then
+            echo "==> Validating stapled DMG ticket..."
+            codesign --verify --strict "$ARTIFACT_PATH"
+            xcrun stapler validate -v "$ARTIFACT_PATH"
+        fi
         mkdir -p "$MOUNT_DIR"
         hdiutil attach "$ARTIFACT_PATH" -nobrowse -readonly -mountpoint "$MOUNT_DIR" > /dev/null
         DMG_ATTACHED=1

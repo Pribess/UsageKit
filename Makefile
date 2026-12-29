@@ -1,4 +1,4 @@
-.PHONY: build app run zip dmg release-artifacts release verify-release install clean
+.PHONY: build app run zip dmg notarize release-artifacts release verify-release install clean
 
 build:
 	cd macos && swift build -c release
@@ -17,6 +17,15 @@ zip:
 dmg:
 	bash macos/scripts/build.sh --dmg
 	bash macos/scripts/verify-release.sh macos/UsageKit.dmg
+
+notarize:
+	@test -n "$$CODESIGN_IDENTITY" && test "$$CODESIGN_IDENTITY" != "-" || { echo "Developer ID required: set CODESIGN_IDENTITY"; exit 1; }
+	bash macos/scripts/build.sh
+	bash macos/scripts/notarize.sh macos/UsageKit.app
+	bash macos/scripts/build.sh --skip-build --zip --dmg
+	bash macos/scripts/notarize.sh macos/UsageKit.dmg
+	EXPECT_NOTARIZED=1 bash macos/scripts/verify-release.sh macos/UsageKit.zip
+	EXPECT_NOTARIZED=1 bash macos/scripts/verify-release.sh macos/UsageKit.dmg
 
 release-artifacts:
 	bash macos/scripts/build.sh --zip --dmg

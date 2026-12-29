@@ -9,6 +9,7 @@ APP_BUNDLE="$PROJECT_DIR/$APP_NAME.app"
 ZIP_PATH="$PROJECT_DIR/$APP_NAME.zip"
 DMG_PATH="$PROJECT_DIR/$APP_NAME.dmg"
 CREATE_DMG_VERSION="v1.2.3"
+CREATE_DMG_SHA256="8cf7b4ae540801171f4f630f1f2956913aaa87483b7ac03458f52b6cd0c48953"
 CREATE_DMG_TARBALL_URL="https://github.com/create-dmg/create-dmg/archive/refs/tags/${CREATE_DMG_VERSION}.tar.gz"
 DMG_RESOURCES_DIR="$PROJECT_DIR/Resources/dmg"
 DMG_BACKGROUND_SOURCE="$DMG_RESOURCES_DIR/background.png"
@@ -18,6 +19,8 @@ PLUTIL="/usr/bin/plutil"
 CREATE_ZIP=0
 CREATE_DMG=0
 SKIP_BUILD=0
+CODESIGN_IDENTITY="${CODESIGN_IDENTITY:-}"
+CODESIGN_KEYCHAIN="${CODESIGN_KEYCHAIN:-}"
 
 cd "$PROJECT_DIR"
 
@@ -55,6 +58,24 @@ version_to_build_number() {
     fi
 
     printf '%s' "$version"
+}
+
+sign_path() {
+    local path="$1"
+    shift
+    local -a args=(--force --sign "${CODESIGN_IDENTITY:--}")
+
+    if [[ -n "$CODESIGN_IDENTITY" ]]; then
+        args+=(--timestamp)
+        if [[ "$path" != *.dmg ]]; then
+            args+=(--options runtime)
+        fi
+        if [[ -n "$CODESIGN_KEYCHAIN" ]]; then
+            args+=(--keychain "$CODESIGN_KEYCHAIN")
+        fi
+    fi
+
+    codesign "${args[@]}" "$@" "$path"
 }
 
 build_app_bundle() {
@@ -116,18 +137,24 @@ build_app_bundle() {
         ditto "$sparkle_framework" "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
     fi
 
-    echo "==> Codesigning (ad-hoc)..."
-    if [[ -d "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework" ]]; then
-        while IFS= read -r nested_bundle; do
-            codesign --force --sign - "$nested_bundle"
-        done < <(find "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework" \
-            \( -name '*.app' -o -name '*.xpc' \) -type d | sort)
-        codesign --force --sign - "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
+    if [[ -n "$CODESIGN_IDENTITY" ]]; then
+        echo "==> Codesigning with Developer ID identity..."
+    else
+        echo "==> Codesigning (ad-hoc)..."
     fi
-    codesign --force --sign - "$APP_BUNDLE"
+    local framework="$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
+    if [[ -d "$framework" ]]; then
+        sign_path "$framework/Versions/Current/Autoupdate" --preserve-metadata=identifier,entitlements
+        while IFS= read -r nested_bundle; do
+            sign_path "$nested_bundle" --preserve-metadata=identifier,entitlements
+        done < <(find "$framework" \
+            \( -name '*.app' -o -name '*.xpc' \) -type d | sort)
+        sign_path "$framework"
+    fi
+    sign_path "$APP_BUNDLE"
 
     echo "==> Built $APP_BUNDLE"
-    codesign -v "$APP_BUNDLE"
+    codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
     echo "==> Codesign verified OK"
 }
 
@@ -187,7 +214,10 @@ create_dmg() {
 
     ditto "$APP_BUNDLE" "$staging_dir/$APP_NAME.app"
     create_applications_alias "$staging_dir"
-    curl -fsSL "$CREATE_DMG_TARBALL_URL" | tar -xzf - -C "$create_dmg_root" --strip-components=1
+    local archive="$create_dmg_root/create-dmg.tar.gz"
+    curl -fsSL "$CREATE_DMG_TARBALL_URL" -o "$archive"
+    printf '%s  %s\n' "$CREATE_DMG_SHA256" "$archive" | shasum -a 256 -c -
+    tar -xzf "$archive" -C "$create_dmg_root" --strip-components=1
     chmod +x "$create_dmg_tool"
 
     create_dmg_args=(
@@ -207,6 +237,10 @@ create_dmg() {
     )
 
     "${create_dmg_args[@]}" "$DMG_PATH" "$staging_dir" > /dev/null
+    if [[ -n "$CODESIGN_IDENTITY" ]]; then
+        sign_path "$DMG_PATH"
+        codesign --verify --strict "$DMG_PATH"
+    fi
 
     rm -rf "$create_dmg_root"
     rm -rf "$staging_dir"

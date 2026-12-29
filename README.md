@@ -80,6 +80,7 @@ make app            # build + create .app bundle
 make run            # build + kill existing + launch (fast dev loop)
 make zip            # build + bundle + zip + verify
 make dmg            # build + bundle + DMG + verify
+make notarize       # sign/notarize app, package zip+dmg, notarize dmg, verify
 make release-artifacts  # create and verify both ZIP and DMG
 make install        # build + install to /Applications
 make clean          # remove build artifacts
@@ -114,6 +115,7 @@ macos/
 │   └── Assets.xcassets/
 ├── scripts/
 │   ├── build.sh                     # Build + bundle + codesign
+│   ├── notarize.sh                  # Apple notarization + stapling
 │   └── verify-release.sh            # Release artifact verification
 └── Package.swift
 ```

@@ -38,6 +38,7 @@ Sources/UsageKit/
 | `make app` | Build + create `.app` bundle |
 | `make zip` | Build + bundle + zip, then verify the release artifact |
 | `make dmg` | Build + bundle + drag-to-Applications disk image, then verify it |
+| `make notarize` | Sign and notarize the app bundle, then package/notarize the DMG |
 | `make release-artifacts` | Build once, then create and verify both ZIP and DMG artifacts |
 | `make verify-release` | Inspect the packaged ZIP and DMG artifacts for required resources/frameworks |
 | `make install` | Build + install to `/Applications` |
@@ -48,7 +49,9 @@ Sources/UsageKit/
 Releases are tag-driven. Pushing a `v*` tag triggers the GitHub Actions workflow that:
 
 - builds the release app bundle once
+- notarizes and staples the `.app` bundle
 - produces both a ZIP (for Sparkle) and a DMG (for manual drag-to-Applications installs)
+- notarizes and staples the DMG used by the Homebrew tap
 - verifies the packaged artifacts before publishing
 - uploads those exact artifacts to the GitHub Release
 - reuses GitHub-generated release notes for both the release body and the Sparkle update entry
@@ -59,8 +62,29 @@ One-time repository setup:
 
 1. Enable GitHub Pages with source `GitHub Actions`
 2. Add the `SPARKLE_PRIVATE_KEY` repository secret
+3. Set `HOMEBREW_TAP_TOKEN` to enable Homebrew updates.
+4. Add the signing and notarization secrets:
+   - `APPLE_DEVELOPER_ID_CERT_BASE64` (base64 of a password-protected .p12 containing one Developer ID Application certificate and its private key)
+   - `APPLE_DEVELOPER_ID_CERT_PASSWORD` (the .p12 export password)
+   - `APPLE_ID` (Apple Account email)
+   - `APPLE_TEAM_ID` (developer team ID)
+   - `APPLE_APP_SPECIFIC_PASSWORD` (an app-specific password for notarization)
+
+The runner generates a temporary keychain password and selects the signing identity from the imported certificate.
+Releases keep the bundle identifier from `macos/Resources/Info.plist`.
 
 Local source builds intentionally leave `SUFeedURL` unset, so Sparkle stays disabled unless your packaging flow injects a feed URL. This prevents forks and dev builds from auto-updating to upstream releases.
+
+Local notarization uses `macos/scripts/notarize.sh`. It accepts either:
+
+- `NOTARYTOOL_KEYCHAIN_PROFILE`
+- `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_SPECIFIC_PASSWORD`
+- `NOTARYTOOL_KEY_PATH`, `NOTARYTOOL_KEY_ID`, optional `NOTARYTOOL_ISSUER`
+
+To produce a notarizable local build, export:
+
+- `CODESIGN_IDENTITY` with your full `Developer ID Application:` identity
+- `CODESIGN_KEYCHAIN` if the certificate lives in a non-default keychain
 
 To export the current private key from your local Keychain:
 
